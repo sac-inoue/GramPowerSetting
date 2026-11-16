@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <ApplicationIcon>GramBoost.ico</ApplicationIcon>
+    <RootNamespace>GramBoost</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.Management" Version="10.0.12" />
+  </ItemGroup>
+
+  <!-- GramCooling と共通のソース -->
+  <ItemGroup>
+    <Compile Include="..\LgWmi.cs" Link="Shared\LgWmi.cs" />
+    <Compile Include="..\LgCooling.cs" Link="Shared\LgCooling.cs" />
+    <Compile Include="..\EnergySaver.cs" Link="Shared\EnergySaver.cs" />
+    <Compile Include="..\EnergySaverState.cs" Link="Shared\EnergySaverState.cs" />
+    <Compile Include="..\Settings.cs" Link="Shared\Settings.cs" />
+    <Compile Include="..\UserRequest.cs" Link="Shared\UserRequest.cs" />
+    <Compile Include="..\Log.cs" Link="Shared\Log.cs" />
+  </ItemGroup>
+
+</Project>

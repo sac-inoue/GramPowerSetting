@@ -15,7 +15,7 @@ LG gram の冷却モードやバッテリー設定をタスクトレイから切
   時間が来たらユーザーの設定に戻す（ブースト中にユーザーが変えた項目はそのまま尊重する）
 - ログオン時の自動起動（タスクスケジューラに「最高の権限で実行」で登録）
 - 自動更新（インストール先の `update` フォルダに新しい版を置くと入れ替わる）
-- 動作ログ: `%APPDATA%\GramCooling\log.txt`（起動・終了・ブースト・エラー）
+- 動作ログ: `%APPDATA%\GramCooling\log.txt`（起動・終了・ブースト・エラー・スリープ/復帰・ロック/解除・1 時間ごとの生存とメモリ/ハンドル数）
 
 ## 動作環境
 
@@ -41,6 +41,20 @@ dotnet publish -c Release --no-build -o "$env:LOCALAPPDATA\Programs\GramCooling\
 ```
 
 コマンドラインからも使えます: `GramCooling.exe [silent|low|normal|high|get|fan] [--keep]`
+
+## GramBoost（ワンクリックで高・省エネ OFF）
+
+`GramBoost` フォルダは、クリックすると冷却モードを「高」、省エネ機能を OFF にして終わる単独アプリです。
+
+```powershell
+dotnet publish GramBoost\GramBoost.csproj -c Release -o "$env:LOCALAPPDATA\Programs\GramBoost"
+& "$env:LOCALAPPDATA\Programs\GramBoost\GramBoost.exe"
+```
+
+- 初回だけ UAC で権限を上げ、タスク（`GramBoost`、最高の権限で実行）とデスクトップのショートカット
+  「ブースト（高・省エネOFF）」を作ります。2 回目以降はタスク経由で動くので UAC は出ません。
+- GramCooling と同時に使えます。GramCooling には `%APPDATA%\GramCooling\request.json` で
+  「ユーザーが選んだ」ことを伝えるので、GramCooling のブースト終了で元に戻されることはありません。
 
 ## 仕組み
 

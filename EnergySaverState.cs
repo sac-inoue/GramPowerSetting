@@ -50,6 +50,36 @@ public static class EnergySaverState
         _handle = IntPtr.Zero;
     }
 
+    /// <summary>最初の通知（登録直後に来る）を待つ。</summary>
+    public static bool? WaitIsOn(TimeSpan timeout)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        while (_mode < 0 && DateTime.UtcNow < deadline)
+            Thread.Sleep(50);
+        return IsOn;
+    }
+
+    /// <summary>
+    /// 省エネ機能を on にする。設定ハンドラの書き込みは「指定値にする」ではなく実質「切り替え」として働く
+    /// （すでに OFF のときに OFF を書くと ON になる）ので、実際の状態を見て違うときだけ書き、反映を確かめる。
+    /// 反映を待つので UI スレッド以外から呼ぶこと。
+    /// </summary>
+    /// <param name="write">設定ハンドラへの書き込み（常駐プロセスなら子プロセス経由）。</param>
+    public static void SetVerified(bool on, Action<bool> write)
+    {
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            if (IsOn == on)
+                return;
+            write(on);
+            var deadline = DateTime.UtcNow.AddSeconds(6);
+            while (DateTime.UtcNow < deadline && IsOn != on)
+                Thread.Sleep(250);
+        }
+        if (IsOn != on)
+            throw new InvalidOperationException($"省エネ機能を {(on ? "ON" : "OFF")} にできませんでした");
+    }
+
     /// <summary>省エネ機能が効いているか。まだ通知を受けていなければ null。</summary>
     public static bool? IsOn
     {

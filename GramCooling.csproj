@@ -15,4 +15,11 @@
     <PackageReference Include="System.Management" Version="10.0.12" />
   </ItemGroup>
 
+  <!-- GramBoost は別プロジェクト（共通のソースはそちらからリンクしている） -->
+  <ItemGroup>
+    <Compile Remove="GramBoost\**" />
+    <EmbeddedResource Remove="GramBoost\**" />
+    <None Remove="GramBoost\**" />
+  </ItemGroup>
+
 </Project>

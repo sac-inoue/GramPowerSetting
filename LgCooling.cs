@@ -38,4 +38,22 @@ public static class LgCooling
         uint data = (LgWmi.GetULong(SystemTempMode) & 0xFFFFFF00u) | (uint)mode;
         LgWmi.SetULong(SystemTempMode, data, keepAfterReboot ? LgWmi.FlagNonVolatile : LgWmi.FlagVolatile);
     }
+
+    /// <summary>
+    /// 今のモードを mode にする。
+    /// bootHigh なら、BIOS に保持するモード（再起動・電源断のあとに立ち上がるモード）は「高」にしておき、
+    /// 今のモードだけを一時的に mode にする（サイレントのまま電源が落ちて、次の起動が遅くなるのを防ぐ）。
+    /// bootHigh でなければ mode をそのまま保持する。
+    /// </summary>
+    public static void Apply(Mode mode, bool bootHigh)
+    {
+        if (!bootHigh)
+        {
+            Set(mode, keepAfterReboot: true);
+            return;
+        }
+        Set(Mode.High, keepAfterReboot: true);
+        if (mode != Mode.High)
+            Set(mode, keepAfterReboot: false);
+    }
 }

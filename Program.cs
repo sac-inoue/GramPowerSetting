@@ -23,6 +23,7 @@ static class Program
         }
 
         Log.HookUnhandledExceptions();
+        Log.StartHeartbeat();
         ApplicationConfiguration.Initialize();
         // 自動更新での再起動はブーストを始め直さない（前のブーストを引き継ぐ）
         Application.Run(new TrayApp(startup: !restarted));

@@ -17,25 +17,8 @@ public sealed partial class TrayApp
     // 書き込んでから読み出しに反映されるまでの猶予
     private static readonly TimeSpan WriteSettleTime = TimeSpan.FromSeconds(5);
 
-    /// <summary>
-    /// 省エネ機能を on にする。設定ハンドラの書き込みは「指定値にする」ではなく実質「切り替え」として働く
-    /// （すでに OFF のときに OFF を書くと ON になる）ので、実際の状態を見て違うときだけ書き、反映を確かめる。
-    /// UI スレッド以外から呼ぶこと（反映を待つ）。
-    /// </summary>
-    private static void SetSaver(bool on)
-    {
-        for (int attempt = 0; attempt < 3; attempt++)
-        {
-            if (EnergySaverState.IsOn == on)
-                return;
-            EnergySaverProcess.Set(on);
-            var deadline = DateTime.UtcNow.AddSeconds(6);
-            while (DateTime.UtcNow < deadline && EnergySaverState.IsOn != on)
-                Thread.Sleep(250);
-        }
-        if (EnergySaverState.IsOn != on)
-            throw new InvalidOperationException($"省エネ機能を {(on ? "ON" : "OFF")} にできませんでした");
-    }
+    /// <summary>省エネ機能を on にする（子プロセスで書き込み、実際の状態で反映を確かめる）。UI スレッド以外から呼ぶこと。</summary>
+    private static void SetSaver(bool on) => EnergySaverState.SetVerified(on, EnergySaverProcess.Set);
 
     /// <summary>省エネ機能の今の状態（実効電源モードから判定）。</summary>
     private static bool ReadSaver() =>
@@ -71,6 +54,16 @@ public sealed partial class TrayApp
     {
         if (startup)
         {
+            // BIOS がどのモードで立ち上げたか（再起動・電源断のあとに保持値が効いているかの確認用）
+            try
+            {
+                var bootMode = await Task.Run(LgCooling.Get);
+                Log.Write($"起動時の冷却モード: {bootMode?.ToString() ?? "不明"}");
+            }
+            catch (Exception ex)
+            {
+                Log.Write("起動時の冷却モードを読めませんでした: " + ex.Message);
+            }
             await RememberCurrentIfUnknownAsync();
             await StartBoostAsync(StartupBoost);
         }
@@ -112,7 +105,11 @@ public sealed partial class TrayApp
                 // ログオン直後は WMI がまだ使えないことがあるので、失敗したら少し待ってやり直す
                 await RetryAsync(() =>
                 {
-                    LgCooling.Set(BoostCoolingMode, keepAfterReboot: false);
+                    // 「高で起動」なら保持値も高にする（起動のたびに書き直される）。そうでなければユーザーの保持値を残す
+                    if (_settings.BootHigh)
+                        LgCooling.Apply(BoostCoolingMode, bootHigh: true);
+                    else
+                        LgCooling.Set(BoostCoolingMode, keepAfterReboot: false);
                     try { SetSaver(false); } catch (NotSupportedException) { }
                 });
             }
@@ -143,7 +140,7 @@ public sealed partial class TrayApp
                 await Task.Run(() =>
                 {
                     if (cooling && preferredCooling is { } c)
-                        LgCooling.Set(c, _settings.KeepAfterReboot);
+                        LgCooling.Apply(c, _settings.BootHigh);
                     if (saver && preferredSaver is { } s)
                         SetSaver(s);
                 });
@@ -173,7 +170,7 @@ public sealed partial class TrayApp
             _settings.BoostCooling = false;
         EndBoostIfNothingHeld();
         _settings.Save();
-        return ApplyAsync(() => LgCooling.Set(mode, _settings.KeepAfterReboot));
+        return ApplyAsync(() => LgCooling.Apply(mode, _settings.BootHigh));
     }
 
     /// <summary>このアプリのメニューで省エネ機能を切り替えた。</summary>
@@ -186,6 +183,48 @@ public sealed partial class TrayApp
         EndBoostIfNothingHeld();
         _settings.Save();
         return ApplyAsync(() => SetSaver(on));
+    }
+
+    // ---- 他のアプリ（GramBoost など）からのユーザーの選択 ----
+
+    private FileSystemWatcher? _requestWatcher;
+
+    private void StartRequestWatcher()
+    {
+        Directory.CreateDirectory(UserRequest.Dir);
+        _requestWatcher = new FileSystemWatcher(UserRequest.Dir, UserRequest.FileName)
+        {
+            NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite,
+            EnableRaisingEvents = true,
+        };
+        // 通知は別スレッドから来るので UI スレッドで処理する
+        _requestWatcher.Created += (_, _) => _ui.Post(_ => HandleUserRequest(), null);
+        _requestWatcher.Renamed += (_, _) => _ui.Post(_ => HandleUserRequest(), null);
+        _requestWatcher.Changed += (_, _) => _ui.Post(_ => HandleUserRequest(), null);
+        HandleUserRequest();  // 起動前に置かれていた分
+    }
+
+    /// <summary>他のアプリで選ばれた値を、メニューで選んだのと同じく覚える（書き込みは相手のアプリが済ませている）。</summary>
+    private void HandleUserRequest()
+    {
+        if (UserRequest.Take() is not { } request)
+            return;
+        Log.Write($"他のアプリでの選択: 冷却モード={request.Cooling?.ToString() ?? "-"}, 省エネ={request.Saver?.ToString() ?? "-"}");
+        if (request.Cooling is { } c)
+        {
+            _settings.PreferredCooling = c;
+            if (Boosting)
+                _settings.BoostCooling = false;
+        }
+        if (request.Saver is { } s)
+        {
+            _settings.PreferredSaver = s;
+            if (Boosting)
+                _settings.BoostSaver = false;
+        }
+        EndBoostIfNothingHeld();
+        _settings.Save();
+        _ = RefreshAsync(settings: true);
     }
 
     private void EndBoostIfNothingHeld()
@@ -205,6 +244,7 @@ public sealed partial class TrayApp
             return;  // 自分の書き込みがまだ反映されていないかもしれない値
 
         bool changed = false;
+        bool coolingChangedOutside = false;
         if (_cooling is { } c)
         {
             if (Boosting && _settings.BoostCooling)
@@ -213,13 +253,13 @@ public sealed partial class TrayApp
                 {
                     _settings.BoostCooling = false;
                     _settings.PreferredCooling = c;
-                    changed = true;
+                    changed = coolingChangedOutside = true;
                 }
             }
             else if (_settings.PreferredCooling != c)
             {
                 _settings.PreferredCooling = c;
-                changed = true;
+                changed = coolingChangedOutside = true;
             }
         }
         if (_saver is { } s)
@@ -245,6 +285,11 @@ public sealed partial class TrayApp
             EndBoostIfNothingHeld();
             _settings.Save();
         }
+
+        // My gram などで切り替えると、そのモードが BIOS に保持される（My gram は保持で書く）。
+        // サイレントのまま電源が落ちると次の起動が遅くなるので、今のモードはそのままで保持値を「高」に戻す
+        if (coolingChangedOutside && _settings.BootHigh && _cooling is { } outside && outside != LgCooling.Mode.High)
+            _ = ApplyAsync(() => LgCooling.Apply(outside, bootHigh: true));
     }
 
     /// <summary>AC アダプタが接続されたらブーストする。SystemEvents のスレッドから呼ばれることがあるので UI スレッドに回す。</summary>

@@ -73,11 +73,15 @@ public sealed partial class TrayApp : ApplicationContext
             _coolingItems[m] = item;
             menu.Items.Add(item);
         }
-        _keepItem = new ToolStripMenuItem("　再起動後も維持する") { CheckOnClick = true, Checked = _settings.KeepAfterReboot };
-        _keepItem.CheckedChanged += (_, _) =>
+        _keepItem = new ToolStripMenuItem("　再起動・電源断のあとは「高」で起動") { CheckOnClick = true, Checked = _settings.BootHigh };
+        _keepItem.CheckedChanged += async (_, _) =>
         {
-            _settings.KeepAfterReboot = _keepItem.Checked;
+            _settings.BootHigh = _keepItem.Checked;
             _settings.Save();
+            Log.Write($"再起動・電源断のあとは「高」で起動: {_settings.BootHigh}");
+            // 今のモードのまま、BIOS に保持するモードを設定し直す
+            if (_cooling is { } c)
+                await ApplyAsync(() => LgCooling.Apply(c, _settings.BootHigh));
         };
         menu.Items.Add(_keepItem);
 
@@ -145,6 +149,7 @@ public sealed partial class TrayApp : ApplicationContext
         // 省エネ機能の ON/OFF は実効電源モードの変化として通知される
         EnergySaverState.Changed += OnEnergySaverChanged;
         EnergySaverState.Start();
+        StartRequestWatcher();
 
         _timer.Tick += async (_, _) =>
         {
@@ -200,6 +205,8 @@ public sealed partial class TrayApp : ApplicationContext
 
     private void OnSessionSwitch(object? sender, SessionSwitchEventArgs e)
     {
+        if (e.Reason is SessionSwitchReason.SessionLock or SessionSwitchReason.SessionUnlock)
+            Log.Write(e.Reason == SessionSwitchReason.SessionLock ? "画面ロック" : "ロック解除");
         if (e.Reason == SessionSwitchReason.SessionLock)
             _timer.Stop();
         else if (e.Reason == SessionSwitchReason.SessionUnlock)
@@ -208,6 +215,8 @@ public sealed partial class TrayApp : ApplicationContext
 
     private void OnPowerModeChanged(object? sender, PowerModeChangedEventArgs e) => _ui.Post(_ =>
     {
+        if (e.Mode is PowerModes.Suspend or PowerModes.Resume)
+            Log.Write(e.Mode == PowerModes.Suspend ? "スリープ" : "スリープから復帰");
         if (e.Mode == PowerModes.Suspend)
             _timer.Stop();
         else if (e.Mode == PowerModes.Resume)
@@ -452,6 +461,7 @@ public sealed partial class TrayApp : ApplicationContext
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         EnergySaverState.Changed -= OnEnergySaverChanged;
         EnergySaverState.Stop();
+        _requestWatcher?.Dispose();
         _cpu?.Dispose();
         _tray.Visible = false;
         _tray.Dispose();

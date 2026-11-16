@@ -14,8 +14,11 @@ public enum IconValue
 /// <summary>%APPDATA%\GramCooling\settings.json に保存する設定。</summary>
 public sealed class Settings
 {
-    /// <summary>モード変更を再起動後も保持する（SetULong Flags=1）。</summary>
-    public bool KeepAfterReboot { get; set; } = true;
+    /// <summary>
+    /// 再起動・電源断のあとは「高」で立ち上げる（BIOS に保持するモードを常に「高」にし、今のモードは一時的に書く）。
+    /// false なら選んだモードをそのまま保持する。
+    /// </summary>
+    public bool BootHigh { get; set; } = true;
 
     /// <summary>トレイアイコンに出す値。</summary>
     public IconValue IconValue { get; set; } = IconValue.Temp;
