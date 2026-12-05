@@ -10,23 +10,28 @@ static class Program
     static int Main(string[] args)
     {
         bool restarted = args.Contains(Updater.RestartedArg);
-        if (args.Length > 0 && !restarted)
+        bool watchdog = args.Contains(AutoStart.WatchdogArg);
+        if (args.Length > 0 && !restarted && !watchdog)
             return RunCommand(args);
 
-        Log.Write($"起動 (ビルド {Updater.BuildTime:yyyy-MM-dd HH:mm}, 引数 [{string.Join(' ', args)}])");
         using var mutex = new Mutex(false, @"Local\GramCooling.Tray");
-        // 自動更新で起動されたときは、古い版が終了するのを待つ
+        // 自動更新で起動されたときは、古いバージョンが終了するのを待つ
         if (!AcquireMutex(mutex, restarted ? TimeSpan.FromSeconds(15) : TimeSpan.Zero))
         {
-            Log.Write("既に常駐しているので終了");
+            // 見張りタスクは 10 分ごとに来るので、常駐中ならログも残さずに終わる
+            if (!watchdog)
+                Log.Write("既に常駐しているので終了");
             return 0;
         }
+        Log.Write(watchdog
+            ? $"見張りタスクから起動（常駐プロセスが無かった）(ビルド {Updater.BuildTime:yyyy-MM-dd HH:mm})"
+            : $"起動 (ビルド {Updater.BuildTime:yyyy-MM-dd HH:mm}, 引数 [{string.Join(' ', args)}])");
 
         Log.HookUnhandledExceptions();
         Log.StartHeartbeat();
         ApplicationConfiguration.Initialize();
-        // 自動更新での再起動はブーストを始め直さない（前のブーストを引き継ぐ）
-        Application.Run(new TrayApp(startup: !restarted));
+        // 自動更新・見張りタスクからの起動はブーストを始め直さない（前のブーストを引き継ぐ）
+        Application.Run(new TrayApp(startup: !restarted && !watchdog));
         Log.Write("終了");
         mutex.ReleaseMutex();
         return 0;

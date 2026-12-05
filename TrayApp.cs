@@ -37,7 +37,7 @@ public sealed partial class TrayApp : ApplicationContext
     private readonly Updater _updater;
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = SensorIntervalMs };
     private readonly CpuStats? _cpu = TryCreateCpuStats();
-    private IntPtr _hIcon;
+    private IntPtr _hIcon, _prevHIcon;
     private string? _iconKey;
     private bool _busy;
     private bool _settingsDue = true;
@@ -138,6 +138,14 @@ public sealed partial class TrayApp : ApplicationContext
 
         FirstRun();
         _autoStartItem.Checked = SafeIsRegistered();
+        try
+        {
+            AutoStart.EnsureWatchdog();
+        }
+        catch (Exception ex)
+        {
+            Log.Write("見張りタスクを登録できませんでした: " + ex.Message);
+        }
 
         _updater = new Updater(ExitThread, ShowError);
 
@@ -160,6 +168,7 @@ public sealed partial class TrayApp : ApplicationContext
             await RefreshAsync(settings: false);
         };
         _timer.Start();
+        StartIconGuard();
         _ = StartupAsync(startup);
     }
 
@@ -234,7 +243,8 @@ public sealed partial class TrayApp : ApplicationContext
     private async void Resume()
     {
         _timer.Start();
-        _powerLine = SystemInformation.PowerStatus.PowerLineStatus;  // スリープ中の抜き差しはブーストしない
+        CheckTrayIcon(redraw: true);
+        _powerLine =SystemInformation.PowerStatus.PowerLineStatus;  // スリープ中の抜き差しはブーストしない
         await CheckBoostExpiryAsync();
         await RefreshAsync(settings: true);
     }
@@ -394,11 +404,14 @@ public sealed partial class TrayApp : ApplicationContext
             g.DrawString(text, font, Brushes.White, new RectangleF(0, 0, size, size + 1), sf);
         }
 
+        // Windows 11 のトレイは渡したアイコンを後から描くことがあり、直後に破棄すると空（透明）のまま残ることがある。
+        // そのため 1 つ前のアイコンは次の更新まで残し、2 つ前を破棄する
         IntPtr old = _hIcon;
         _hIcon = bmp.GetHicon();
         _tray.Icon = Icon.FromHandle(_hIcon);
-        if (old != IntPtr.Zero)
-            DestroyIcon(old);
+        if (_prevHIcon != IntPtr.Zero)
+            DestroyIcon(_prevHIcon);
+        _prevHIcon = old;
     }
 
     /// <summary>
@@ -454,6 +467,7 @@ public sealed partial class TrayApp : ApplicationContext
     protected override void ExitThreadCore()
     {
         _timer.Stop();
+        _iconGuard.Stop();
         _updater.Dispose();
         SystemEvents.SessionEnding -= OnSessionEnding;
         SystemEvents.SessionSwitch -= OnSessionSwitch;
@@ -467,6 +481,8 @@ public sealed partial class TrayApp : ApplicationContext
         _tray.Dispose();
         if (_hIcon != IntPtr.Zero)
             DestroyIcon(_hIcon);
+        if (_prevHIcon != IntPtr.Zero)
+            DestroyIcon(_prevHIcon);
         base.ExitThreadCore();
     }
 
